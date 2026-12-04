@@ -3,13 +3,19 @@ import { DataSource } from 'typeorm';
 
 interface Filter { de?: string; ate?: string; carroId?: number }
 
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 @Injectable()
 export class RelatorioService {
   constructor(private readonly db: DataSource) {}
 
   async get(filter: Filter) {
-    if (filter.de && !/^\d{4}-\d{2}-\d{2}$/.test(filter.de)) throw new BadRequestException('Data inicial inválida.');
-    if (filter.ate && !/^\d{4}-\d{2}-\d{2}$/.test(filter.ate)) throw new BadRequestException('Data final inválida.');
+    if (filter.de && !isValidDate(filter.de)) throw new BadRequestException('Data inicial inválida.');
+    if (filter.ate && !isValidDate(filter.ate)) throw new BadRequestException('Data final inválida.');
     if (filter.de && filter.ate && filter.de > filter.ate) throw new BadRequestException('A data inicial não pode ser posterior à final.');
     if (filter.carroId !== undefined && (!Number.isInteger(filter.carroId) || filter.carroId < 1)) throw new BadRequestException('Veículo inválido.');
     const sqlite = String(this.db.options.type) === 'better-sqlite3' || String(this.db.options.type) === 'sqlite';
@@ -36,6 +42,22 @@ export class RelatorioService {
       this.db.query(`SELECT v.id,v.data,v.observacoes descricao,v.km,v.valor,c.id carro_id,c.marca,c.modelo,c.placa,c.quilometragem quilometragemAtual FROM vistorias v JOIN carros c ON c.id=v.carro_id WHERE v.tipo='periodica' AND v.km IS NOT NULL AND v.valor IS NOT NULL${inspectionDate.sql}${filter.carroId ? ' AND c.id=?' : ''} ORDER BY v.data DESC`, [...inspectionDate.args, ...vehicleArgs]),
       this.db.query(`SELECT id carro_id,marca,modelo,placa,quilometragem quilometragemAtual FROM carros${filter.carroId ? ' WHERE id=?' : ''} ORDER BY marca,modelo`, vehicleArgs),
     ]);
-    return { filtros: { de: filter.de ?? null, ate: filter.ate ?? null, carroId: filter.carroId ?? null }, mensalReceita: monthlyRevenue, statusReservas: reservationStatus, reservasMensais: monthlyReservations, reservasPorVeiculoMes: reservationsByVehicle, revisoes: revisions, vistorias: inspections, veiculos: vehicleList };
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const firstRevenueMonth = monthlyRevenue[0]?.mes ?? currentMonth;
+    const lastRevenueMonth = monthlyRevenue.at(-1)?.mes ?? currentMonth;
+    const startMonth = filter.de ? filter.de.slice(0, 7) : firstRevenueMonth;
+    const endMonth = filter.ate ? filter.ate.slice(0, 7) : currentMonth > lastRevenueMonth ? currentMonth : lastRevenueMonth;
+    const revenueByMonth = new Map(monthlyRevenue.map((row: { mes: string }) => [row.mes, row]));
+    const completeMonthlyRevenue = [];
+    const [startYear, startMonthNumber] = startMonth.split('-').map(Number);
+    const [endYear, endMonthNumber] = endMonth.split('-').map(Number);
+    for (let index = endYear * 12 + endMonthNumber - 1; index >= startYear * 12 + startMonthNumber - 1; index--) {
+      const key = `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}`;
+      completeMonthlyRevenue.push(revenueByMonth.get(key) ?? {
+        mes: key, recebido: 0, pendente: 0, pagamentosConfirmados: 0, locacoesPagas: 0,
+      });
+    }
+    return { filtros: { de: filter.de ?? null, ate: filter.ate ?? null, carroId: filter.carroId ?? null }, mensalReceita: completeMonthlyRevenue, statusReservas: reservationStatus, reservasMensais: monthlyReservations, reservasPorVeiculoMes: reservationsByVehicle, revisoes: revisions, vistorias: inspections, veiculos: vehicleList };
   }
 }
