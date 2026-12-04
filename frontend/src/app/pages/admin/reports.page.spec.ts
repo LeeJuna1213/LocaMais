@@ -77,6 +77,38 @@ describe('ReportsPage persisted report presentation', () => {
     expect(markForCheck).toHaveBeenCalled();
   });
 
+  it('labels the server-applied date range and vehicle rather than draft filter changes', () => {
+    const component = page();
+    const data = panel({
+      filtros: { de: '2026-11-10', ate: '2026-11-25', carroId: 8 },
+      veiculos: [],
+    });
+    data.vehicleOptions = [{ carro_id: 8, marca: 'Marca', modelo: 'SUV', placa: 'ABC1234', quilometragemAtual: 100 }];
+    data.de = '2026-12-01';
+    expect(component.periodLabel(data)).toBe('10/11/2026 a 25/11/2026');
+    expect(component.vehicleFilterLabel(data)).toBe('Veículo: Marca SUV · ABC1234');
+
+    data.report.filtros = { de: null, ate: null, carroId: null };
+    expect(component.periodLabel(data)).toBeNull();
+    expect(component.vehicleFilterLabel(data)).toBeNull();
+  });
+
+  it('clears date and vehicle controls and reloads the unfiltered source data', async () => {
+    const component = page();
+    const data = panel(null);
+    Object.assign(data, { de: '2026-11-10', ate: '2026-11-25', carroId: '8' });
+    const report = { filtros: { de: null, ate: null, carroId: null }, mensalReceita: [], statusReservas: [], reservasMensais: [], reservasPorVeiculoMes: [], revisoes: [], vistorias: [], veiculos: [] };
+    const get = vi.fn().mockReturnValue(of(report));
+    (component as any).http = { get };
+    (component as any).apiUrl = 'http://localhost:3000/api';
+    (component as any).changeDetector = { markForCheck: vi.fn() };
+
+    await component.clearFilters(data);
+
+    expect(data).toMatchObject({ de: '', ate: '', carroId: '', report, loading: false });
+    expect(get.mock.calls[0][1].params.toString()).toBe('');
+  });
+
   it('uses one API response to populate all five report containers initially', async () => {
     const component = page();
     const panels = [panel(null), panel(null), panel(null), panel(null), panel(null)];

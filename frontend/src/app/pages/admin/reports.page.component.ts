@@ -8,6 +8,7 @@ import { AppShellComponent } from '../../shared/components/app-shell.component';
 
 type ReportKey = 'receita' | 'reservas' | 'veiculos' | 'revisoes' | 'vistorias';
 interface ReportData {
+  filtros?: { de: string | null; ate: string | null; carroId: number | null };
   mensalReceita: Array<{ mes: string; recebido: number | string; pendente: number | string; pagamentosConfirmados: number | string; locacoesPagas: number | string }>;
   statusReservas: Array<{ status: string; quantidade: number | string; locacoes: number | string }>;
   reservasMensais: Array<{ mes: string; efetivadas: number | string; canceladas: number | string; pendentes: number | string; confirmadas: number | string; locacoes: number | string }>;
@@ -64,16 +65,25 @@ interface ReportPanel {
                 </div></div>
               }
               @if (panel.key==='veiculos' || panel.key==='revisoes' || panel.key==='vistorias') {
-                <div><label [for]="'car-'+panel.key">Veículo</label><select [id]="'car-'+panel.key" [(ngModel)]="panel.carroId"><option value="">Todos</option>@for (v of panel.vehicleOptions; track v.carro_id) {<option [value]="v.carro_id">{{v.marca}} {{v.modelo}} · {{v.placa}}</option>}</select></div>
+               <div><label [for]="'car-'+panel.key">Veículo</label><select [id]="'car-'+panel.key" [(ngModel)]="panel.carroId"><option value="">Todos</option>@for (v of panel.vehicleOptions; track v.carro_id) {<option [value]="v.carro_id">{{v.marca}} {{v.modelo}} · {{v.placa}}</option>}</select></div>
               }
-              <button class="btn apply-filter" type="button" [disabled]="panel.loading" (click)="load(panel)">{{panel.loading?'Carregando...':'Aplicar filtros'}}</button>
+              <div class="report-filter-actions">
+                <button class="btn apply-filter" type="button" [disabled]="panel.loading" (click)="load(panel)">{{panel.loading?'Carregando...':'Aplicar filtros'}}</button>
+                <button class="clear-report-filters" type="button" [disabled]="panel.loading" (click)="clearFilters(panel)">Limpar filtros</button>
+              </div>
             </div></div></div>
             @if (panel.error) {<div class="empty" role="alert">{{panel.error}}</div>}
             @else if (panel.loading || !panel.report) {<div class="empty" role="status">Carregando dados...</div>}
             @else {
+              @if (periodLabel(panel) || vehicleFilterLabel(panel)) {
+                <div class="report-applied-filters" aria-live="polite">
+                  @if (periodLabel(panel); as period) { <strong>Período: {{period}}</strong> }
+                  @if (vehicleFilterLabel(panel); as vehicle) { <span>{{vehicle}}</span> }
+                </div>
+              }
               @if (panel.key==='receita') {
                 <div class="metric-grid"><div class="metric"><span>Recebido no período</span><b>{{receivedTotal(panel)|currency:'BRL'}}</b></div><div class="metric"><span>Pagamentos confirmados</span><b>{{sum(panel.report.mensalReceita,'pagamentosConfirmados')}}</b></div><div class="metric"><span>Ticket médio por locação paga</span><b>{{averageTicket(panel)|currency:'BRL'}}</b></div><div class="metric"><span>Valores pendentes</span><b>{{pendingTotal(panel)|currency:'BRL'}}</b></div></div>
-                @for (m of panel.report.mensalReceita; track m.mes) {<div class="report-row"><b>{{monthLabel(m.mes)}}</b><span>{{m.pagamentosConfirmados}} pagamentos confirmados · {{m.locacoesPagas}} locações pagas</span><div class="bar"><i [style.width.%]="barWidth(num(m.recebido),maxRevenue(panel))"></i></div><span>Recebido: {{num(m.recebido)|currency:'BRL'}} · Pendente: {{num(m.pendente)|currency:'BRL'}}</span></div>} @empty {<div class="empty">Sem pagamentos no período.</div>}
+                @for (m of panel.report.mensalReceita; track m.mes) {<div class="report-row revenue-month-row"><b>{{monthLabel(m.mes)}}</b><span class="revenue-activity">Pagamentos confirmados: {{m.pagamentosConfirmados}} · Locações pagas: {{m.locacoesPagas}}</span>@if (num(m.pagamentosConfirmados)===0 && num(m.locacoesPagas)===0) {<span class="revenue-no-activity">Não houve pagamentos confirmados nem locações pagas neste mês.</span>}<div class="bar"><i [style.width.%]="barWidth(num(m.recebido),maxRevenue(panel))"></i></div><span>Recebido: {{num(m.recebido)|currency:'BRL'}} · Pendente: {{num(m.pendente)|currency:'BRL'}}</span></div>} @empty {<div class="empty">Sem pagamentos no período.</div>}
               }
               @if (panel.key==='reservas') {
                 <div class="metric-grid"><div class="metric"><span>Total (não canceladas)</span><b>{{activeReservations(panel)}}</b></div><div class="metric"><span>Pendentes</span><b>{{statusCount(panel,'pendente')}}</b></div><div class="metric"><span>Confirmadas</span><b>{{statusCount(panel,'confirmada')}}</b></div><div class="metric"><span>Canceladas</span><b>{{statusCount(panel,'cancelada')}}</b></div><div class="metric"><span>Convertidas em locação</span><b>{{rentalCount(panel)}}</b></div><div class="metric"><span>Conversão</span><b>{{conversionRate(panel)}}%</b></div></div>
@@ -141,6 +151,27 @@ export class ReportsPage {
     try { let params=new HttpParams(); if(panel.de) params=params.set('de',panel.de); if(panel.ate) params=params.set('ate',panel.ate); if(panel.carroId) params=params.set('carroId',panel.carroId); panel.report=await firstValueFrom(this.http.get<ReportData>(`${this.apiUrl}/relatorios`,{params})); }
     catch (error) { panel.error=this.apiErrorMessage(error); }
     finally { panel.loading=false; this.changeDetector.markForCheck(); }
+  }
+  async clearFilters(panel: ReportPanel): Promise<void> {
+    panel.de = '';
+    panel.ate = '';
+    panel.carroId = '';
+    panel.error = null;
+    await this.load(panel);
+  }
+  periodLabel(panel: ReportPanel): string | null {
+    const filters = panel.report?.filtros;
+    if (!filters) return null;
+    if (filters.de && filters.ate) return `${this.dateLabel(filters.de)} a ${this.dateLabel(filters.ate)}`;
+    if (filters.de) return `a partir de ${this.dateLabel(filters.de)}`;
+    if (filters.ate) return `até ${this.dateLabel(filters.ate)}`;
+    return null;
+  }
+  vehicleFilterLabel(panel: ReportPanel): string | null {
+    const id = panel.report?.filtros?.carroId;
+    if (id == null) return null;
+    const vehicle = panel.vehicleOptions.find((item) => item.carro_id === id);
+    return vehicle ? `Veículo: ${vehicle.marca} ${vehicle.modelo} · ${vehicle.placa}` : `Veículo: ${id}`;
   }
   private apiErrorMessage(error: unknown): string {
     if (error instanceof HttpErrorResponse) {
